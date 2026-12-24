@@ -32,6 +32,8 @@ button.running:before{width:15px;height:15px;border:none;border-radius:3px;backg
 label{position:relative;min-height:44px;display:grid;place-content:center;color:#acb1bc;font-size:15px;cursor:pointer}
 input{position:absolute;inset:0;width:100%;opacity:0}
 label:focus-within{outline:2px solid #c4fa62;border-radius:12px}
+small.tap{background:#c4fa62;color:#111711;font-weight:650;font-size:17px;padding:10px 16px;border-radius:14px}
+small.tap:before{display:none}
 </style>
 <main>
 <header><strong>MAX</strong><small>Szimulált adatok</small></header>
@@ -193,15 +195,18 @@ function createMax() {
 
 // A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
 // és a böngésző tárában maradnak, így net nélkül is megvannak.
+const VERSION = '0.3.1'
 const VOICES = 'max-hangok'
 const audio = new Audio()
 const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
 const loader = document.querySelector('label')
 const picker = document.querySelector('input')
-let clips = {}, talking = false, unlocked = false
+let clips = {}, unlocked = false, missed = null
+const talking = () => !audio.paused && !audio.ended && !audio.error
 
-// A saját hangját rákeveri a zenére, nem állítja le azt.
-if (navigator.audioSession) navigator.audioSession.type = 'transient'
+// A 'playback' néma módban is megszólal, de megállíthatja a zenét.
+// A 'transient' rákeverné a zenére, viszont néma módban hallgatna.
+if (navigator.audioSession) navigator.audioSession.type = 'playback'
 
 async function loadVoices() {
   try {
@@ -215,7 +220,7 @@ async function loadVoices() {
 }
 function showVoices(note) {
   const count = Object.keys(clips).length
-  loader.firstChild.textContent = note || (count ? `Hang: ${count} mondat` : 'Hangok betöltése')
+  loader.firstChild.textContent = `${note || (count ? `Hang: ${count} mondat` : 'Hangok betöltése')} · ${VERSION}`
 }
 picker.onchange = async () => {
   const file = picker.files[0]
@@ -244,27 +249,31 @@ picker.onchange = async () => {
   picker.value = ''
 }
 
-// Az iPhone csak koppintás után enged hangot: az első érintés egy néma hanggal feloldja.
+// Az iPhone koppintás nélkül letilthatja a hangot. Az első érintés feloldja,
+// és rögtön elmondja azt a mondatot, ami az imént elmaradt.
 function unlock() {
-  if (unlocked || talking) return
-  audio.src = SILENT
-  audio.play().then(() => { unlocked = true; hint(false) }).catch(() => {})
+  if (unlocked || talking()) return
+  play(missed || SILENT)
 }
 document.addEventListener('click', unlock)
-function hint(show) { document.querySelector('small').textContent = show ? 'Koppints a hanghoz' : 'Szimulált adatok' }
+function hint(show) {
+  const status = document.querySelector('small')
+  status.textContent = show ? 'Koppints a hanghoz' : 'Szimulált adatok'
+  status.classList.toggle('tap', show)
+}
 
-function say(code) {
-  if (!clips[code]) return
-  talking = true
-  audio.src = clips[code]
-  audio.play().then(() => { unlocked = true; hint(false) }).catch(error => {
+function play(source) {
+  audio.src = source
+  audio.play().then(() => { unlocked = true; missed = null; hint(false) }).catch(error => {
     if (error.name === 'AbortError') return
-    talking = false
-    if (error.name === 'NotAllowedError') { unlocked = false; hint(true) }
+    if (error.name !== 'NotAllowedError') return showVoices(`Hanghiba: ${error.name}`)
+    unlocked = false
+    missed = source
+    hint(true)
   })
 }
-function hush() { audio.pause(); talking = false }
-audio.onended = audio.onerror = () => { talking = false }
+function say(code) { if (clips[code]) play(clips[code]) }
+function hush() { audio.pause(); missed = null }
 
 // Út közben ne aludjon el a képernyő, mert akkor MAX is elhallgat.
 let wakeLock = null
@@ -321,12 +330,12 @@ function start() {
     const sample = samples[time++]
     display(sample.speed)
     const situation = recognize(sample)
-    const line = situation && !talking && speak(situation, time)
+    const line = situation && !talking() && speak(situation, time)
     if (line) {
       spokeAt = time
       message.textContent = line.text
       say(line.code)
-    } else if (time-spokeAt >= SILENCE && !talking) {
+    } else if (time-spokeAt >= SILENCE && !talking()) {
       const status = sample.speed > 2 ? 'Mozgásban' : 'Álló helyzet'
       if (message.textContent !== status) message.textContent = status
     }
