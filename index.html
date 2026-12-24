@@ -29,23 +29,29 @@ button:active{transform:scale(.98)}
 button:before{content:"";display:inline-block;border:8px solid transparent;border-left:13px solid currentColor;margin:0 5px -1px 0}
 button.running:before{width:15px;height:15px;border:none;border-radius:3px;background:currentColor;margin-right:12px}
 .controls{display:grid;gap:6px}
+.extras{display:flex;justify-content:space-between;gap:16px}
+.quiet{background:none;color:#acb1bc;font-weight:400;font-size:15px;padding:0 4px;min-height:44px;border-radius:12px}
+.quiet:before{display:none}
 label{position:relative;min-height:44px;display:grid;place-content:center;color:#acb1bc;font-size:15px;cursor:pointer}
 input{position:absolute;inset:0;width:100%;opacity:0}
 label:focus-within{outline:2px solid #c4fa62;border-radius:12px}
+small.off:before{background:#6b717c}
 small.tap{background:#c4fa62;color:#111711;font-weight:650;font-size:17px;padding:10px 16px;border-radius:14px}
 small.tap:before{display:none}
 </style>
 <main>
-<header><strong>MAX</strong><small>Szimulált adatok</small></header>
+<header><strong>MAX</strong><small>GPS</small></header>
 <section>
 <div class="dial"><canvas width="720" height="720" aria-hidden="true"></canvas><output aria-live="off">0</output><span>km/h</span></div>
 <p role="status">Indulhatunk?</p>
 </section>
 <div class="controls"><button>Indítás</button>
-<label>Hangok betöltése<input type="file"></label></div>
+<div class="extras"><button class="quiet">Próbaút</button><label>Hangok betöltése<input type="file"></label></div></div>
 </main>
 <script>
 const button = document.querySelector('button')
+const trial = document.querySelector('.quiet')
+const badge = document.querySelector('small')
 const message = document.querySelector('p')
 const speed = document.querySelector('output')
 const ctx = document.querySelector('canvas').getContext('2d')
@@ -105,65 +111,120 @@ const LINES = {
 
 const FILM_CODES = new Set(Object.values(LINES).flatMap(({ film }) => Object.keys(film)))
 
-// Próbaértékek másodpercben. Valódi úton a csend legalább 180 lesz.
-const SILENCE = 10
+// Próbaértékek másodpercben, a valódi utakon hangoljuk tovább.
+// silence: csend két beszólás között; same: ugyanarra a helyzetre ennyi idő után reagálhat újra;
+// cruise: ennyi egyenletes haladás a sima út; chance: ilyen eséllyel szól be az adott helyzetben.
+const DRIVE = { silence: 180, same: { simaUt: 1200, egyeb: 480 }, cruise: 120, chance: { megallas: .25, ujabbMegallas: .5 } }
+const TRIAL = { silence: 10, same: { egyeb: 30 }, cruise: 25, chance: {} }
+const START_SILENCE = 8 // az elindulós mondat a „nem indulunk” után is elhangozhat
+const SHOW_TEXT = 10 // ennyi ideig marad kint a mondat
 const FILM_REST = 8 // ennyi másik filmes utalás után jöhet újra ugyanaz
-const SAME_SITUATION = 30
 const WAIT_TO_START = 30 // ennyi állás után szól be, ha el se indultunk
-const TICK_MS = 500 // egy szimulált másodperc
+const LOST = 8 // ennyi adathiány után nem tudjuk, mi történik
+const NEW_TRIP = 300 // ennyi háttérben töltött idő után új út kezdődik
+const TICK_MS = 500 // a próbaúton egy másodperc
 
 // A szimulált út szakaszai: [célsebesség km/h, hossz másodpercben, kanyarodás fok/mp]
 const ROUTE = [
   [0,42], [30,6], [30,8], [0,6], [0,8],
   [48,4], [45,8], [35,3], [35,4,25], [50,5], [50,30],
-  [20,2], [12,8], [12,14],
+  [20,2], [12,8], [12,20],
   [0,3], [0,6], [10,3], [10,5], [0,3], [0,5], [10,3], [10,5], [0,3], [0,10],
   [36,6], [36,14], [0,7], [0,1]
 ]
 function buildSamples() {
   const samples = []
-  let from = 0
+  let from = 0, heading = 0
   for (const [to, seconds, turn = 0] of ROUTE) {
-    for (let i=1; i<=seconds; i++) samples.push({ speed: Math.round(from + (to-from)*i/seconds), turn })
+    for (let i=1; i<=seconds; i++) {
+      heading = (heading+turn) % 360
+      samples.push({ speed: Math.round(from + (to-from)*i/seconds), heading })
+    }
     from = to
   }
   return samples
 }
 
-// Másodpercenként egy mintát kap, és visszaadja a felismert helyzetet, vagy null-t.
-function createRecognizer() {
-  let time = 0, previous = 0
-  let started = false, jam = false, brakedAt = null
-  let stops = []
-  const held = { stopped: 0, crawling: 0, moving: 0, cruising: 0 }
-  return ({ speed, turn }) => {
-    time++
-    const change = speed - previous
-    previous = speed
-    held.stopped = speed <= 2 ? held.stopped+1 : 0
-    held.crawling = speed >= 4 && speed <= 18 ? held.crawling+1 : 0
-    held.moving = speed >= 25 ? held.moving+1 : 0
-    held.cruising = speed >= 40 ? held.cruising+1 : 0
+// Mintákat kap (idő mp-ben, sebesség km/h-ban, irány fokban), és visszaadja a felismert helyzetet, vagy null-t.
+// Az ismeretlen sebesség null. A stamp a mérés ideje, a time a beérkezésé.
+function createRecognizer({ cruise }) {
+  let firstTime = null, lastTime = null
+  let started = false, nagged = false, jam = false, rolled = false, stopCounted = false, brakedAt = null
+  let stops = [], recent = [], since = {}
 
-    if (change <= -12) brakedAt = time
+  function forget() {
+    jam = rolled = stopCounted = false
+    brakedAt = null
+    stops = []
+    recent = []
+    since = {}
+  }
+
+  return ({ time, stamp = time, speed, heading = null }) => {
+    firstTime ??= time
+    if (speed === null) return null
+    // Rövid kihagyás belefér, hosszabb után tiszta lappal figyel tovább.
+    if (lastTime !== null && time-lastTime > LOST) forget()
+    lastTime = time
+
+    const hold = (name, active) => {
+      if (!active) { since[name] = null; return 0 }
+      since[name] ??= time
+      return time-since[name]
+    }
+    const stopped = hold('stopped', speed <= 2)
+    const rolling = hold('rolling', speed >= 8)
+    const crawling = hold('crawling', speed >= 7 && speed <= 18) // a gyaloglás ez alatt van
+    const moving = hold('moving', speed >= 25)
+    const cruising = hold('cruising', speed >= 40)
+
+    // Gyorsulás és kanyar: az elmúlt 1,5–3,2 másodperchez képest, hogy egy ugráló mérés ne számítson.
+    recent = recent.filter(old => stamp-old.stamp <= 3.2)
+    const compare = test => recent.some(old => {
+      const seconds = stamp-old.stamp
+      return seconds >= 1.5 && test(old, seconds)
+    })
+    const braking = compare((old, s) => old.speed-speed >= 18 && (old.speed-speed)/s >= 10)
+    const surging = speed >= 25 && compare((old, s) => speed-old.speed >= 16 && (speed-old.speed)/s >= 8)
+    const turning = speed >= 15 && heading !== null && compare((old, s) => {
+      if (old.heading === null || old.speed < 15) return false
+      const turn = Math.abs((heading-old.heading+540) % 360 - 180)
+      const sideways = (speed+old.speed)/2/3.6 * turn*Math.PI/180/s // oldalgyorsulás, m/s²
+      return turn >= 30 && sideways >= 3
+    })
+    recent.push({ stamp, speed, heading })
+
+    if (!started) {
+      if (stopped >= 3) since.stood = time
+      if (rolling >= 2) {
+        started = rolled = true
+        // Ha már menet közben kapcsoltuk be, nem tesz úgy, mintha most indulnánk.
+        return since.stood ? 'elindulas' : null
+      }
+      if (!nagged && time-firstTime >= WAIT_TO_START && stopped >= 5) { nagged = true; return 'nemIndulunk' }
+      return null
+    }
+
+    if (braking) brakedAt = time
     // Fékezés után megvárja, amíg lenyugszik a helyzet.
     if (brakedAt !== null && time-brakedAt >= 3) { brakedAt = null; return 'fekezes' }
-    if (!started) {
-      if (speed < 5) return time === WAIT_TO_START ? 'nemIndulunk' : null
-      started = true
-      return 'elindulas'
-    }
-    if (held.stopped === 3) {
-      stops = stops.filter(stop => time-stop <= 100)
+
+    // Megállásnak csak az számít, ami előtt tényleg gurultunk.
+    if (speed >= 7) { rolled = true; stopCounted = false }
+    if (stopped >= 3 && rolled && !stopCounted) {
+      stopCounted = true
+      rolled = false
+      stops = stops.filter(stop => time-stop <= 180)
       stops.push(time)
       if (stops.length >= 3) jam = true
       return jam ? 'dugo' : stops.length === 2 ? 'ujabbMegallas' : 'megallas'
     }
-    if (jam && held.moving === 4) { jam = false; stops = []; return 'dugoVege' }
-    if (change >= 9) return 'gyorsitas'
-    if (Math.abs(turn) >= 15 && speed >= 10) return 'kanyar'
-    if (!jam && held.crawling === 8) return 'araszolas'
-    if (held.cruising === 25) return 'simaUt'
+    if (jam && moving >= 10) { jam = false; stops = []; return 'dugoVege' }
+    if (moving >= 25) stops = []
+    if (surging) return 'gyorsitas'
+    if (turning) return 'kanyar'
+    if (!jam && crawling >= 20) return 'araszolas'
+    if (cruising >= cruise) return 'simaUt'
     return null
   }
 }
@@ -176,12 +237,14 @@ function saveUsed(used) {
   try { localStorage.setItem('max-elhangzott', JSON.stringify([...used])) } catch {}
 }
 
-function createMax() {
+function createMax({ silence, same, chance }) {
   const used = loadUsed()
   const lastOf = {}
   let lastSpoke = -Infinity, filmUsed = false
   return (situation, time) => {
-    if (time-lastSpoke < SILENCE || time-(lastOf[situation] ?? -Infinity) < SAME_SITUATION) return null
+    if (time-lastSpoke < (situation === 'elindulas' ? START_SILENCE : silence)) return null
+    if (time-(lastOf[situation] ?? -Infinity) < (same[situation] ?? same.egyeb)) return null
+    if (Math.random() >= (chance[situation] ?? 1)) return null
     const { sima, film } = LINES[situation]
     const texts = filmUsed ? sima : { ...sima, ...film }
     const allowed = Object.keys(texts)
@@ -205,7 +268,7 @@ function createMax() {
 
 // A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
 // és a böngésző tárában maradnak, így net nélkül is megvannak.
-const VERSION = '0.3.6'
+const VERSION = '0.4.0'
 const VOICES = 'max-hangok'
 const audio = new Audio()
 const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
@@ -268,10 +331,16 @@ function unlock() {
 // Az iPhone üres felületen nem küld click eseményt, ezért a touchend is kell.
 document.addEventListener('touchend', unlock)
 document.addEventListener('click', unlock)
+let badgeText = 'GPS', badgeOff = true, needsTap = false
+function showBadge(text = badgeText, off = badgeOff) {
+  badgeText = text
+  badgeOff = off
+  badge.textContent = needsTap ? 'Koppints a hanghoz' : text
+  badge.className = needsTap ? 'tap' : off ? 'off' : ''
+}
 function hint(show) {
-  const status = document.querySelector('small')
-  status.textContent = show ? 'Koppints a hanghoz' : 'Szimulált adatok'
-  status.classList.toggle('tap', show)
+  needsTap = show
+  showBadge()
 }
 
 function play(source) {
@@ -298,9 +367,10 @@ async function keepAwake() {
 }
 
 let timer = null
+let mode = null // 'gps' vagy 'proba', amíg fut
 
 function display(value) {
-  speed.textContent = value
+  speed.textContent = value ?? '–'
   ctx.clearRect(0,0,720,720)
   for (let i=0; i<=80; i++) {
     const angle = Math.PI * (.75 + 1.5*i/80)
@@ -317,58 +387,169 @@ function display(value) {
 function stop() {
   clearInterval(timer)
   timer = null
+  mode = null
+  stopWatching()
   hush()
   wakeLock?.release()
   wakeLock = null
   button.textContent = 'Indítás'
   button.classList.remove('running')
+  trial.disabled = false
+  showBadge('GPS', true)
   display(0)
 }
 
-function start() {
-  const samples = buildSamples()
-  const recognize = createRecognizer()
-  const speak = createMax()
-  let time = 0
-  let spokeAt = -Infinity
+function begin(newMode, tick, ms) {
+  mode = newMode
   button.textContent = 'Leállítás'
   button.classList.add('running')
-  function tick() {
-    if (time === samples.length) {
-      stop()
-      message.textContent = 'Vége az útnak'
-      return
-    }
-    const sample = samples[time++]
-    display(sample.speed)
-    const situation = recognize(sample)
-    const line = situation && !talking() && speak(situation, time)
-    if (line) {
-      spokeAt = time
-      message.textContent = line.text
-      say(line.code)
-    } else if (time-spokeAt >= SILENCE && !talking()) {
-      const status = sample.speed > 2 ? 'Mozgásban' : 'Álló helyzet'
-      if (message.textContent !== status) message.textContent = status
-    }
-  }
-  tick()
-  timer = setInterval(tick, TICK_MS)
+  timer = setInterval(tick, ms)
   keepAwake()
 }
 
+// Egy út: a mintákból helyzet lesz, a helyzetből (néha) beszólás.
+function createTrip(settings) {
+  const recognize = createRecognizer(settings)
+  const speak = createMax(settings)
+  let spokeAt = -Infinity, departedAt = null
+  return sample => {
+    const { time, speed } = sample
+    display(speed === null ? null : Math.round(speed))
+    let situation = recognize(sample)
+    if (situation === 'elindulas') departedAt = time
+    // Ha indulás közben még a „nem indulunk” szól, az elindulós mondat kicsit vár.
+    if (!situation && departedAt !== null && time-departedAt < 15) situation = 'elindulas'
+    const line = situation && !talking() && speak(situation, time)
+    if (line) {
+      spokeAt = time
+      departedAt = null
+      message.textContent = line.text
+      say(line.code)
+    } else if (time-spokeAt >= SHOW_TEXT && !talking()) {
+      const status = speed === null ? 'Nincs GPS-jel' : speed > 2 ? 'Mozgásban' : 'Álló helyzet'
+      if (message.textContent !== status) message.textContent = status
+    }
+  }
+}
+
+function startTrial() {
+  const samples = buildSamples()
+  const trip = createTrip(TRIAL)
+  let time = 0
+  function tick() {
+    if (time === samples.length) {
+      stop()
+      message.textContent = 'Vége a próbaútnak'
+      return
+    }
+    const sample = samples[time++]
+    trip({ ...sample, time })
+  }
+  begin('proba', tick, TICK_MS)
+  trial.disabled = true
+  showBadge('Próbaút', false)
+  tick()
+}
+
+// Valódi út. A helyadatból csak a sebesség és az irány kell, semmi nem kerül mentésre vagy ki a telefonról.
+let watchId = null, onFix = null
+function stopWatching() {
+  if (watchId !== null) navigator.geolocation.clearWatch(watchId)
+  watchId = null
+}
+function watch() {
+  stopWatching()
+  watchId = navigator.geolocation.watchPosition(position => onFix(position), error => {
+    if (mode !== 'gps' || error.code !== error.PERMISSION_DENIED) return // a többi hiba átmeneti
+    stop()
+    showBadge('Nincs helyhozzáférés', true)
+    message.textContent = 'Engedélyezd a helyzetedet, aztán Indítás!'
+  }, { enableHighAccuracy: true, maximumAge: 0 })
+}
+
+function distance(a, b) {
+  const metres = 111320
+  return Math.hypot((a.latitude-b.latitude)*metres, (a.longitude-b.longitude)*metres*Math.cos(a.latitude*Math.PI/180))
+}
+
+function startDrive() {
+  if (!navigator.geolocation) {
+    message.textContent = 'Itt nincs GPS, csak próbaút'
+    return
+  }
+  let trip = createTrip(DRIVE)
+  let lastTick = Date.now()/1000
+  let fixAt = null, lastSpeed = null, anchor = null
+
+  // Az iPhone álló helyzetben sokszor nem ad sebességet. Ha közben a hely sem változik, állunk.
+  function readSpeed(coords) {
+    if (Number.isFinite(coords.speed) && coords.speed >= 0) { anchor = null; return coords.speed*3.6 }
+    anchor ??= coords
+    if (distance(anchor, coords) <= Math.max(15, coords.accuracy)) return 0
+    anchor = coords
+    return null
+  }
+  // Hosszabb szünet után (parkolás, másik app) új út kezdődik.
+  function now() {
+    const time = Date.now()/1000
+    if (time-lastTick > NEW_TRIP) {
+      trip = createTrip(DRIVE)
+      fixAt = lastSpeed = anchor = null
+    }
+    lastTick = time
+    return time
+  }
+
+  onFix = ({ coords, timestamp }) => {
+    if (mode !== 'gps') return
+    const time = now()
+    if (coords.accuracy > 100) {
+      if (fixAt === null) showBadge('Pontatlan GPS', true)
+      return
+    }
+    fixAt = time
+    lastSpeed = readSpeed(coords)
+    showBadge('GPS', false)
+    trip({ time, stamp: timestamp/1000, speed: lastSpeed, heading: Number.isFinite(coords.heading) ? coords.heading : null })
+  }
+  // Ha nem jön új mérés: állva ez természetes, menet közben (alagút) viszont elveszett a jel.
+  function tick() {
+    const time = now()
+    if (fixAt === null) return
+    const silent = time-fixAt
+    if (lastSpeed !== null && lastSpeed <= 5) {
+      if (silent > 3) trip({ time, speed: 0 })
+    } else if (silent > LOST) {
+      showBadge('Nincs GPS-jel', true)
+      trip({ time, speed: null })
+    }
+  }
+  message.textContent = 'GPS-jelre várok'
+  showBadge('GPS', true)
+  begin('gps', tick, 1000)
+  watch()
+}
+
 button.onclick = () => {
-  if (timer === null) return start()
+  if (timer === null) return startDrive()
   stop()
   message.textContent = 'Indulhatunk?'
+}
+trial.onclick = () => {
+  if (timer !== null) stop()
+  startTrial()
 }
 display(0)
 
 // Megnyitáskor és a háttérből visszatérve magától indul.
 function autoStart() {
-  if (document.visibilityState === 'visible' && timer === null) start()
+  if (document.visibilityState === 'visible' && timer === null) startDrive()
 }
 document.addEventListener('visibilitychange', () => {
+  // Félbehagyott próbaút nem maradhat bent, mert a következő beszálláskor a valódi GPS kell.
+  if (document.visibilityState === 'hidden' && mode === 'proba') stop()
+  // A háttérben elalhat a helyfigyelés, ezért visszatéréskor újraindul.
+  if (document.visibilityState === 'visible' && mode === 'gps') watch()
   autoStart()
   // A képernyőzárat a rendszer háttérben elengedi, visszatéréskor újra kérni kell.
   if (document.visibilityState === 'visible' && timer !== null) keepAwake()
