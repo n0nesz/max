@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="hu">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101216">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="MAX">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>MAX</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101216;color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main{width:min(100%,460px);min-height:100vh;min-height:100svh;margin:auto;padding:max(30px,env(safe-area-inset-top)) 26px max(34px,env(safe-area-inset-bottom));display:flex;flex-direction:column;justify-content:space-between;gap:25px}
+header{display:flex;align-items:center;justify-content:space-between}
+strong{font-size:26px;font-weight:950;letter-spacing:-1px;font-style:italic}
+small{font-size:14px;color:#c3c6ce}
+small:before{content:"";display:inline-block;width:7px;height:7px;background:#c4fa62;border-radius:50%;margin:0 8px 2px 0}
+section{text-align:center}
+.dial{width:min(75vw,39svh,310px);aspect-ratio:1;margin:auto;position:relative;display:grid;place-content:center}
+canvas{position:absolute;width:100%;height:100%;inset:0}
+output{font-size:min(24vw,13svh,102px);font-weight:650;letter-spacing:-.06em;line-height:1.04;font-variant-numeric:tabular-nums;padding-right:.06em}
+span{color:#acb1bc;font-size:17px}
+p{font-size:clamp(23px,6.6vw,29px);font-weight:600;letter-spacing:-.035em;margin:8px 0 0;min-height:2.5em;text-wrap:balance}
+button{background:#c4fa62;color:#111711;border:0;border-radius:22px;font:inherit;font-weight:650;font-size:21px;padding:22px;cursor:pointer;touch-action:manipulation}
+button:active{transform:scale(.98)}
+button:before{content:"";display:inline-block;border:8px solid transparent;border-left:13px solid currentColor;margin:0 5px -1px 0}
+button.running:before{width:15px;height:15px;border:none;border-radius:3px;background:currentColor;margin-right:12px}
+</style>
+<main>
+<header><strong>MAX</strong><small>Szimulált adatok</small></header>
+<section>
+<div class="dial"><canvas width="720" height="720" aria-hidden="true"></canvas><output aria-live="off">0</output><span>km/h</span></div>
+<p role="status">Indulhatunk?</p>
+</section>
+<button>Indítás</button>
+</main>
+<script>
+const button = document.querySelector('button')
+const message = document.querySelector('p')
+const speed = document.querySelector('output')
+const ctx = document.querySelector('canvas').getContext('2d')
+const samples = [12,25,32,19,7,0,0,0,11,21,15,6,0,0,0,0,0,0]
+let timer = null
+
+function display(value) {
+  speed.textContent = value
+  ctx.clearRect(0,0,720,720)
+  for (let i=0; i<=80; i++) {
+    const angle = Math.PI * (.75 + 1.5*i/80)
+    const inner = i%10 === 0 ? 300 : 320
+    ctx.strokeStyle = i <= 2*value ? '#c4fa62' : '#41464e'
+    ctx.lineWidth = 7
+    ctx.beginPath()
+    ctx.moveTo(360+inner*Math.cos(angle),360+inner*Math.sin(angle))
+    ctx.lineTo(360+350*Math.cos(angle),360+350*Math.sin(angle))
+    ctx.stroke()
+  }
+}
+
+function stop() {
+  clearInterval(timer)
+  timer = null
+  button.textContent = 'Indítás'
+  button.classList.remove('running')
+  display(0)
+}
+
+function start() {
+  let index = 0
+  let moving = false
+  let stops = 0
+  button.textContent = 'Leállítás'
+  button.classList.add('running')
+  function tick() {
+    if (index === samples.length) {
+      stop()
+      return
+    }
+    const value = samples[index++]
+    display(value)
+    if (value > 0 && !moving) message.textContent = 'Mozgásban'
+    if (value === 0 && moving) {
+      stops++
+      if (stops === 1) message.textContent = 'Álló helyzet'
+      if (stops === 2) message.textContent = 'Na, megint megálltunk.'
+    }
+    moving = value > 0
+  }
+  tick()
+  timer = setInterval(tick, 750)
+}
+
+button.onclick = () => {
+  if (timer === null) return start()
+  stop()
+  message.textContent = 'Indulhatunk?'
+}
+display(0)
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error)
+</script>
+</html>
