@@ -28,6 +28,10 @@ button{background:#c4fa62;color:#111711;border:0;border-radius:22px;font:inherit
 button:active{transform:scale(.98)}
 button:before{content:"";display:inline-block;border:8px solid transparent;border-left:13px solid currentColor;margin:0 5px -1px 0}
 button.running:before{width:15px;height:15px;border:none;border-radius:3px;background:currentColor;margin-right:12px}
+.controls{display:grid;gap:6px}
+label{position:relative;min-height:44px;display:grid;place-content:center;color:#acb1bc;font-size:15px;cursor:pointer}
+input{position:absolute;inset:0;width:100%;opacity:0}
+label:focus-within{outline:2px solid #c4fa62;border-radius:12px}
 </style>
 <main>
 <header><strong>MAX</strong><small>Szimulált adatok</small></header>
@@ -35,7 +39,8 @@ button.running:before{width:15px;height:15px;border:none;border-radius:3px;backg
 <div class="dial"><canvas width="720" height="720" aria-hidden="true"></canvas><output aria-live="off">0</output><span>km/h</span></div>
 <p role="status">Indulhatunk?</p>
 </section>
-<button>Indítás</button>
+<div class="controls"><button>Indítás</button>
+<label>Hangok betöltése<input type="file"></label></div>
 </main>
 <script>
 const button = document.querySelector('button')
@@ -43,52 +48,52 @@ const message = document.querySelector('p')
 const speed = document.querySelector('output')
 const ctx = document.querySelector('canvas').getContext('2d')
 
-// MAX mondatai helyzetenként. A 'film' listából utanként legfeljebb egy hangzik el.
+// MAX mondatai helyzetenként, a hangfájlok kódjával. A 'film' listából utanként legfeljebb egy hangzik el.
 const LINES = {
   elindulas: {
-    sima: ['Na végre. Már azt hittem, itt telelünk.', 'Öv bekötve? Az enyém igen. Láttalak már vezetni.', 'Elindultunk. Innentől mindenért te vagy a hibás.'],
-    film: ['Nem érzel halszagot? Gustafsontól kitelik.']
+    sima: { A1: 'Na végre. Már azt hittem, itt telelünk.', A2: 'Öv bekötve? Az enyém igen. Láttalak már vezetni.', A3: 'Elindultunk. Innentől mindenért te vagy a hibás.' },
+    film: { A5: 'Nem érzel halszagot? Gustafsontól kitelik.' }
   },
   megallas: {
-    sima: ['Hm.', 'Szép hely. Direkt itt akartál megállni?', 'Ráérek. Nyugdíjas vagyok.'],
-    film: ['Gustafson ül így a lék fölött. Nála se mozdul semmi.']
+    sima: { B1: 'Hm.', B2: 'Szép hely. Direkt itt akartál megállni?', B3: 'Ráérek. Nyugdíjas vagyok.' },
+    film: { B5: 'Gustafson ül így a lék fölött. Nála se mozdul semmi.' }
   },
   ujabbMegallas: {
-    sima: ['Na, megint megálltunk.', 'Elindulunk, megállunk. A liftben legalább zene szól.', 'Számolom ám. Nem akarod tudni, hol tartok.'],
-    film: ['Gustafsonnal 1938 óta veszekszünk, de még az is jobban halad, mint ez.']
+    sima: { C1: 'Na, megint megálltunk.', C3: 'Elindulunk, megállunk. A liftben legalább zene szól.', C4: 'Számolom ám. Nem akarod tudni, hol tartok.' },
+    film: { C5: 'Gustafsonnal 1938 óta veszekszünk, de még az is jobban halad, mint ez.' }
   },
   araszolas: {
-    sima: ['Most előzött meg egy csiga. Indexelt is.', 'Ne kapkodj, még a végén odaérünk.', 'Mire odaérünk, indulhatunk is haza.'],
-    film: ['Gustafson apja kilencvenöt évesen is fürgébb volt ennél.', 'Chuck gilisztái élénkebbek voltak. Igaz, hetvenöt centet kért értük.']
+    sima: { D1: 'Most előzött meg egy csiga. Indexelt is.', D3: 'Ne kapkodj, még a végén odaérünk.', D4: 'Mire odaérünk, indulhatunk is haza.' },
+    film: { D5: 'Gustafson apja kilencvenöt évesen is fürgébb volt ennél.', D6: 'Chuck gilisztái élénkebbek voltak. Igaz, hetvenöt centet kért értük.' }
   },
   dugo: {
-    sima: ['Mindenki siet, és senki se megy. Zseniális.', 'Az ott előttünk se tudja, miért áll.', 'Alszom egyet. Ébressz fel, ha történik valami. Vagy inkább ne.'],
-    film: ['Gustafson apja szerint az első kilencven év gyorsan elszáll. Látszik, hogy sose állt itt.', 'Az esküvőmről is elkéstem, de ott legalább volt hal.']
+    sima: { E2: 'Mindenki siet, és senki se megy. Zseniális.', E3: 'Az ott előttünk se tudja, miért áll.', E4: 'Alszom egyet. Ébressz fel, ha történik valami. Vagy inkább ne.', E7: 'Mi a manó?!' },
+    film: { E5: 'Gustafson apja szerint az első kilencven év gyorsan elszáll. Látszik, hogy sose állt itt.', E6: 'Az esküvőmről is elkéstem, de ott legalább volt hal.' }
   },
   dugoVege: {
-    sima: ['Haladunk! Ki hitte volna. Én nem.', 'Ennyi? Ezért álltunk?', 'Ne örülj. Mindig van másik.'],
-    film: ['Végre. Már Gustafson társasága is hiányzott, annyira unatkoztam.']
+    sima: { F1: 'Haladunk! Ki hitte volna. Én nem.', F2: 'Ennyi? Ezért álltunk?', F3: 'Ne örülj. Mindig van másik.' },
+    film: { F4: 'Végre. Már Gustafson társasága is hiányzott, annyira unatkoztam.' }
   },
   fekezes: {
-    sima: ['Atyavilág!', 'Megvagyok. Kösz, hogy kérdezed.', 'A gyomrom még ott van hátul.'],
-    film: ['A Ragetti mama legalább előre szólt, hogy pofán csap.']
+    sima: { G1: 'Atyavilág!', G2: 'Megvagyok. Kösz, hogy kérdezed.', G3: 'A gyomrom még ott van hátul.', G6: 'Mi a manó?!' },
+    film: { G5: 'A Ragetti mama legalább előre szólt, hogy pofán csap.' }
   },
   gyorsitas: {
-    sima: ['Lassabban, Casanova! Nincs itt kinek felvágni.', 'Remélem, a benzint is te fizeted.', 'Aha. Szóval megtaláltad a pedált.'],
-    film: ['Ariel ment így a motoros szánnal. Neki jól állt.']
+    sima: { H2: 'Lassabban, Casanova! Nincs itt kinek felvágni.', H3: 'Remélem, a benzint is te fizeted.', H4: 'Aha. Szóval megtaláltad a pedált.' },
+    film: { H5: 'Ariel ment így a motoros szánnal. Neki jól állt.' }
   },
   kanyar: {
-    sima: ['A fejem bekanyarodott, a gyomrom egyenesen ment tovább.', 'Szólhattál volna, hogy kapaszkodjak.', 'Ez kanyar volt, vagy célzás, hogy szálljak ki?'],
-    film: []
+    sima: { I1: 'A fejem bekanyarodott, a gyomrom egyenesen ment tovább.', I2: 'Szólhattál volna, hogy kapaszkodjak.', I4: 'Ez kanyar volt, vagy célzás, hogy szálljak ki?' },
+    film: {}
   },
   simaUt: {
-    sima: ['Egész jól vezetsz. Többet nem mondom.', 'Csend van. Szeretem. Ne rontsd el.'],
-    film: ['Ha csaliboltot látsz, állj meg. Ha ristorantét, akkor is, de morogni fogok.', 'Ha a Ragetti mama itt ülne, te már rég hátul utaznál.']
+    sima: { J2: 'Egész jól vezetsz. Többet nem mondom.', J3: 'Csend van. Szeretem. Ne rontsd el.' },
+    film: { J4: 'Ha csaliboltot látsz, állj meg. Ha ristorantét, akkor is, de morogni fogok.', J6: 'Ha a Ragetti mama itt ülne, te már rég hátul utaznál.' }
   },
   // Még semmi nem váltja ki: a CarPlay leválasztására fog elhangzani.
   parkolas: {
-    sima: ['Megjöttünk. Egyben. Nem erre fogadtam.', 'Ez neked parkolás? Jó. Legyen.', 'Viszel magaddal? Remek. Már majdnem elaludtam.', 'Ezt is túléltük. Visszafelé majd becsukom a szemem.'],
-    film: ['Ha Gustafson keres, nem vagyok itt.']
+    sima: { K1: 'Megjöttünk. Egyben. Nem erre fogadtam.', K2: 'Ez neked parkolás? Jó. Legyen.', K3: 'Viszel magaddal? Remek. Már majdnem elaludtam.', K4: 'Ezt is túléltük. Visszafelé majd becsukom a szemem.' },
+    film: { K5: 'Ha Gustafson keres, nem vagyok itt.' }
   }
 }
 
@@ -168,21 +173,107 @@ function createMax() {
   return (situation, time) => {
     if (time-lastSpoke < SILENCE || time-(lastOf[situation] ?? -Infinity) < SAME_SITUATION) return null
     const { sima, film } = LINES[situation]
-    const allowed = filmUsed ? sima : [...sima, ...film]
-    let choices = allowed.filter(line => !used.has(line))
+    const texts = filmUsed ? sima : { ...sima, ...film }
+    const allowed = Object.keys(texts)
+    let choices = allowed.filter(code => !used.has(code))
     if (!choices.length) {
       // Elfogyott a kör: újrakezdi, de a legutóbbi mondatot nem ismétli meg rögtön.
-      const latest = [...used].filter(line => allowed.includes(line)).pop()
-      choices = allowed.filter(line => line !== latest)
-      choices.forEach(line => used.delete(line))
+      const latest = [...used].filter(code => allowed.includes(code)).pop()
+      choices = allowed.filter(code => code !== latest)
+      choices.forEach(code => used.delete(code))
     }
-    const line = choices[Math.floor(Math.random()*choices.length)]
-    if (film.includes(line)) filmUsed = true
-    used.add(line)
+    const code = choices[Math.floor(Math.random()*choices.length)]
+    if (code in film) filmUsed = true
+    used.add(code)
     saveUsed(used)
     lastSpoke = lastOf[situation] = time
-    return line
+    return { code, text: texts[code] }
   }
+}
+
+// A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
+// és a böngésző tárában maradnak, így net nélkül is megvannak.
+const VOICES = 'max-hangok'
+const audio = new Audio()
+const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
+const loader = document.querySelector('label')
+const picker = document.querySelector('input')
+let clips = {}, talking = false, unlocked = false
+
+// A saját hangját rákeveri a zenére, nem állítja le azt.
+if (navigator.audioSession) navigator.audioSession.type = 'transient'
+
+async function loadVoices() {
+  try {
+    const cache = await caches.open(VOICES)
+    for (const request of await cache.keys()) {
+      const code = new URL(request.url).pathname.split('/').pop()
+      clips[code] = URL.createObjectURL(await (await cache.match(request)).blob())
+    }
+  } catch {}
+  showVoices()
+}
+function showVoices(note) {
+  const count = Object.keys(clips).length
+  loader.firstChild.textContent = note || (count ? `Hang: ${count} mondat` : 'Hangok betöltése')
+}
+picker.onchange = async () => {
+  const file = picker.files[0]
+  if (!file) return
+  showVoices('Betöltés…')
+  try {
+    const pack = JSON.parse(await file.text())
+    const entries = Object.entries(pack.hangok)
+    if (pack.tipus !== 'max-hangok' || !entries.length) throw new Error('Nem hangcsomag')
+    const blobs = entries.map(([code, base64]) => {
+      if (!/^[A-K]\d+$/.test(code)) throw new Error('Ismeretlen kód')
+      return [code, new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'audio/mpeg' })]
+    })
+    await caches.delete(VOICES)
+    const cache = await caches.open(VOICES)
+    for (const [code, blob] of blobs) await cache.put(`hang/${code}`, new Response(blob))
+    navigator.storage?.persist?.()
+    hush()
+    Object.values(clips).forEach(URL.revokeObjectURL)
+    clips = {}
+    await loadVoices()
+  } catch (error) {
+    console.error(error)
+    showVoices('Ez a fájl nem jó')
+  }
+  picker.value = ''
+}
+
+// Az iPhone csak koppintás után enged hangot: az első érintés egy néma hanggal feloldja.
+function unlock() {
+  if (unlocked || talking) return
+  audio.src = SILENT
+  audio.play().then(() => { unlocked = true; hint(false) }).catch(() => {})
+}
+document.addEventListener('click', unlock)
+function hint(show) { document.querySelector('small').textContent = show ? 'Koppints a hanghoz' : 'Szimulált adatok' }
+
+function say(code) {
+  if (!clips[code]) return
+  talking = true
+  audio.src = clips[code]
+  audio.play().then(() => { unlocked = true; hint(false) }).catch(error => {
+    if (error.name === 'AbortError') return
+    talking = false
+    if (error.name === 'NotAllowedError') { unlocked = false; hint(true) }
+  })
+}
+function hush() { audio.pause(); talking = false }
+audio.onended = audio.onerror = () => { talking = false }
+
+// Út közben ne aludjon el a képernyő, mert akkor MAX is elhallgat.
+let wakeLock = null
+async function keepAwake() {
+  try {
+    const lock = await navigator.wakeLock?.request('screen')
+    if (timer === null) return lock?.release()
+    wakeLock = lock
+  } catch {}
 }
 
 let timer = null
@@ -205,6 +296,9 @@ function display(value) {
 function stop() {
   clearInterval(timer)
   timer = null
+  hush()
+  wakeLock?.release()
+  wakeLock = null
   button.textContent = 'Indítás'
   button.classList.remove('running')
   display(0)
@@ -227,17 +321,19 @@ function start() {
     const sample = samples[time++]
     display(sample.speed)
     const situation = recognize(sample)
-    const line = situation && speak(situation, time)
+    const line = situation && !talking && speak(situation, time)
     if (line) {
       spokeAt = time
-      message.textContent = line
-    } else if (time-spokeAt >= SILENCE) {
+      message.textContent = line.text
+      say(line.code)
+    } else if (time-spokeAt >= SILENCE && !talking) {
       const status = sample.speed > 2 ? 'Mozgásban' : 'Álló helyzet'
       if (message.textContent !== status) message.textContent = status
     }
   }
   tick()
   timer = setInterval(tick, TICK_MS)
+  keepAwake()
 }
 
 button.onclick = () => {
@@ -251,8 +347,12 @@ display(0)
 function autoStart() {
   if (document.visibilityState === 'visible' && timer === null) start()
 }
-document.addEventListener('visibilitychange', autoStart)
-autoStart()
+document.addEventListener('visibilitychange', () => {
+  autoStart()
+  // A képernyőzárat a rendszer háttérben elengedi, visszatéréskor újra kérni kell.
+  if (document.visibilityState === 'visible' && timer !== null) keepAwake()
+})
+loadVoices().then(autoStart)
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error)
 </script>
