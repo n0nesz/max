@@ -103,8 +103,11 @@ const LINES = {
   }
 }
 
+const FILM_CODES = new Set(Object.values(LINES).flatMap(({ film }) => Object.keys(film)))
+
 // Próbaértékek másodpercben. Valódi úton a csend legalább 180 lesz.
 const SILENCE = 10
+const FILM_REST = 8 // ennyi másik filmes utalás után jöhet újra ugyanaz
 const SAME_SITUATION = 30
 const WAIT_TO_START = 30 // ennyi állás után szól be, ha el se indultunk
 const TICK_MS = 500 // egy szimulált másodperc
@@ -185,8 +188,10 @@ function createMax() {
     let choices = allowed.filter(code => !used.has(code))
     if (!choices.length) {
       // Elfogyott a kör: újrakezdi, de a legutóbbi mondatot nem ismétli meg rögtön.
+      // A frissen hallott filmes utalás is pihen, hogy a többi helyzeté is sorra kerüljön.
       const latest = [...used].filter(code => allowed.includes(code)).pop()
-      choices = allowed.filter(code => code !== latest)
+      const resting = [...used].filter(code => FILM_CODES.has(code)).slice(-FILM_REST)
+      choices = allowed.filter(code => code !== latest && !resting.includes(code))
       choices.forEach(code => used.delete(code))
     }
     const code = choices[Math.floor(Math.random()*choices.length)]
@@ -200,7 +205,7 @@ function createMax() {
 
 // A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
 // és a böngésző tárában maradnak, így net nélkül is megvannak.
-const VERSION = '0.3.5'
+const VERSION = '0.3.6'
 const VOICES = 'max-hangok'
 const audio = new Audio()
 const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
