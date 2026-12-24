@@ -195,7 +195,7 @@ function createMax() {
 
 // A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
 // és a böngésző tárában maradnak, így net nélkül is megvannak.
-const VERSION = '0.3.1'
+const VERSION = '0.3.2'
 const VOICES = 'max-hangok'
 const audio = new Audio()
 const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
@@ -255,6 +255,8 @@ function unlock() {
   if (unlocked || talking()) return
   play(missed || SILENT)
 }
+// Az iPhone üres felületen nem küld click eseményt, ezért a touchend is kell.
+document.addEventListener('touchend', unlock)
 document.addEventListener('click', unlock)
 function hint(show) {
   const status = document.querySelector('small')
