@@ -23,7 +23,7 @@ section{text-align:center}
 canvas{position:absolute;width:100%;height:100%;inset:0}
 output{font-size:min(24vw,13svh,102px);font-weight:650;letter-spacing:-.06em;line-height:1.04;font-variant-numeric:tabular-nums;padding-right:.06em}
 span{color:#acb1bc;font-size:17px}
-p{font-size:clamp(23px,6.6vw,29px);font-weight:600;letter-spacing:-.035em;margin:8px 0 0;min-height:2.5em;text-wrap:balance}
+p{font-size:clamp(21px,6vw,27px);font-weight:600;letter-spacing:-.035em;margin:8px 0 0;min-height:5em;line-height:1.22;text-wrap:balance}
 button{background:#c4fa62;color:#111711;border:0;border-radius:22px;font:inherit;font-weight:650;font-size:21px;padding:22px;cursor:pointer;touch-action:manipulation}
 button:active{transform:scale(.98)}
 button:before{content:"";display:inline-block;border:8px solid transparent;border-left:13px solid currentColor;margin:0 5px -1px 0}
@@ -42,7 +42,149 @@ const button = document.querySelector('button')
 const message = document.querySelector('p')
 const speed = document.querySelector('output')
 const ctx = document.querySelector('canvas').getContext('2d')
-const samples = [12,25,32,19,7,0,0,0,11,21,15,6,0,0,0,0,0,0]
+
+// MAX mondatai helyzetenként. A 'film' listából utanként legfeljebb egy hangzik el.
+const LINES = {
+  elindulas: {
+    sima: ['Na végre. Már azt hittem, itt telelünk.', 'Öv bekötve? Az enyém igen. Láttalak már vezetni.', 'Elindultunk. Innentől mindenért te vagy a hibás.'],
+    film: ['Nem érzel halszagot? Gustafsontól kitelik.']
+  },
+  megallas: {
+    sima: ['Hm.', 'Szép hely. Direkt itt akartál megállni?', 'Ráérek. Nyugdíjas vagyok.'],
+    film: ['Gustafson ül így a lék fölött. Nála se mozdul semmi.']
+  },
+  ujabbMegallas: {
+    sima: ['Na, megint megálltunk.', 'Elindulunk, megállunk. A liftben legalább zene szól.', 'Számolom ám. Nem akarod tudni, hol tartok.'],
+    film: ['Gustafsonnal 1938 óta veszekszünk, de még az is jobban halad, mint ez.']
+  },
+  araszolas: {
+    sima: ['Most előzött meg egy csiga. Indexelt is.', 'Ne kapkodj, még a végén odaérünk.', 'Mire odaérünk, indulhatunk is haza.'],
+    film: ['Gustafson apja kilencvenöt évesen is fürgébb volt ennél.', 'Chuck gilisztái élénkebbek voltak. Igaz, hetvenöt centet kért értük.']
+  },
+  dugo: {
+    sima: ['Mindenki siet, és senki se megy. Zseniális.', 'Az ott előttünk se tudja, miért áll.', 'Alszom egyet. Ébressz fel, ha történik valami. Vagy inkább ne.'],
+    film: ['Gustafson apja szerint az első kilencven év gyorsan elszáll. Látszik, hogy sose állt itt.', 'Az esküvőmről is elkéstem, de ott legalább volt hal.']
+  },
+  dugoVege: {
+    sima: ['Haladunk! Ki hitte volna. Én nem.', 'Ennyi? Ezért álltunk?', 'Ne örülj. Mindig van másik.'],
+    film: ['Végre. Már Gustafson társasága is hiányzott, annyira unatkoztam.']
+  },
+  fekezes: {
+    sima: ['Atyavilág!', 'Megvagyok. Kösz, hogy kérdezed.', 'A gyomrom még ott van hátul.'],
+    film: ['A Ragetti mama legalább előre szólt, hogy pofán csap.']
+  },
+  gyorsitas: {
+    sima: ['Lassabban, Casanova! Nincs itt kinek felvágni.', 'Remélem, a benzint is te fizeted.', 'Aha. Szóval megtaláltad a pedált.'],
+    film: ['Ariel ment így a motoros szánnal. Neki jól állt.']
+  },
+  kanyar: {
+    sima: ['A fejem bekanyarodott, a gyomrom egyenesen ment tovább.', 'Szólhattál volna, hogy kapaszkodjak.', 'Ez kanyar volt, vagy célzás, hogy szálljak ki?'],
+    film: []
+  },
+  simaUt: {
+    sima: ['Egész jól vezetsz. Többet nem mondom.', 'Csend van. Szeretem. Ne rontsd el.'],
+    film: ['Ha csaliboltot látsz, állj meg. Ha ristorantét, akkor is, de morogni fogok.', 'Ha a Ragetti mama itt ülne, te már rég hátul utaznál.']
+  },
+  // Még semmi nem váltja ki: a CarPlay leválasztására fog elhangzani.
+  parkolas: {
+    sima: ['Megjöttünk. Egyben. Nem erre fogadtam.', 'Ez neked parkolás? Jó. Legyen.', 'Viszel magaddal? Remek. Már majdnem elaludtam.', 'Ezt is túléltük. Visszafelé majd becsukom a szemem.'],
+    film: ['Ha Gustafson keres, nem vagyok itt.']
+  }
+}
+
+// Próbaértékek másodpercben. Valódi úton a csend legalább 180 lesz.
+const SILENCE = 10
+const SAME_SITUATION = 30
+const TICK_MS = 500 // egy szimulált másodperc
+
+// A szimulált út szakaszai: [célsebesség km/h, hossz másodpercben, kanyarodás fok/mp]
+const ROUTE = [
+  [0,2], [30,6], [30,8], [0,6], [0,8],
+  [48,4], [45,8], [35,3], [35,4,25], [50,5], [50,30],
+  [20,2], [12,8], [12,14],
+  [0,3], [0,6], [10,3], [10,5], [0,3], [0,5], [10,3], [10,5], [0,3], [0,10],
+  [36,6], [36,14], [0,7], [0,1]
+]
+function buildSamples() {
+  const samples = []
+  let from = 0
+  for (const [to, seconds, turn = 0] of ROUTE) {
+    for (let i=1; i<=seconds; i++) samples.push({ speed: Math.round(from + (to-from)*i/seconds), turn })
+    from = to
+  }
+  return samples
+}
+
+// Másodpercenként egy mintát kap, és visszaadja a felismert helyzetet, vagy null-t.
+function createRecognizer() {
+  let time = 0, previous = 0
+  let started = false, jam = false, brakedAt = null
+  let stops = []
+  const held = { stopped: 0, crawling: 0, moving: 0, cruising: 0 }
+  return ({ speed, turn }) => {
+    time++
+    const change = speed - previous
+    previous = speed
+    held.stopped = speed <= 2 ? held.stopped+1 : 0
+    held.crawling = speed >= 4 && speed <= 18 ? held.crawling+1 : 0
+    held.moving = speed >= 25 ? held.moving+1 : 0
+    held.cruising = speed >= 40 ? held.cruising+1 : 0
+
+    if (change <= -12) brakedAt = time
+    // Fékezés után megvárja, amíg lenyugszik a helyzet.
+    if (brakedAt !== null && time-brakedAt >= 3) { brakedAt = null; return 'fekezes' }
+    if (!started) {
+      if (speed < 5) return null
+      started = true
+      return 'elindulas'
+    }
+    if (held.stopped === 3) {
+      stops = stops.filter(stop => time-stop <= 100)
+      stops.push(time)
+      if (stops.length >= 3) jam = true
+      return jam ? 'dugo' : stops.length === 2 ? 'ujabbMegallas' : 'megallas'
+    }
+    if (jam && held.moving === 4) { jam = false; stops = []; return 'dugoVege' }
+    if (change >= 9) return 'gyorsitas'
+    if (Math.abs(turn) >= 15 && speed >= 10) return 'kanyar'
+    if (!jam && held.crawling === 8) return 'araszolas'
+    if (held.cruising === 25) return 'simaUt'
+    return null
+  }
+}
+
+// Az elhangzott mondatok megmaradnak a telefonon, így nem ismétli magát útról útra.
+function loadUsed() {
+  try { return new Set(JSON.parse(localStorage.getItem('max-elhangzott')) || []) } catch { return new Set() }
+}
+function saveUsed(used) {
+  try { localStorage.setItem('max-elhangzott', JSON.stringify([...used])) } catch {}
+}
+
+function createMax() {
+  const used = loadUsed()
+  const lastOf = {}
+  let lastSpoke = -Infinity, filmUsed = false
+  return (situation, time) => {
+    if (time-lastSpoke < SILENCE || time-(lastOf[situation] ?? -Infinity) < SAME_SITUATION) return null
+    const { sima, film } = LINES[situation]
+    const allowed = filmUsed ? sima : [...sima, ...film]
+    let choices = allowed.filter(line => !used.has(line))
+    if (!choices.length) {
+      // Elfogyott a kör: újrakezdi, de a legutóbbi mondatot nem ismétli meg rögtön.
+      const latest = [...used].filter(line => allowed.includes(line)).pop()
+      choices = allowed.filter(line => line !== latest)
+      choices.forEach(line => used.delete(line))
+    }
+    const line = choices[Math.floor(Math.random()*choices.length)]
+    if (film.includes(line)) filmUsed = true
+    used.add(line)
+    saveUsed(used)
+    lastSpoke = lastOf[situation] = time
+    return line
+  }
+}
+
 let timer = null
 
 function display(value) {
@@ -51,7 +193,7 @@ function display(value) {
   for (let i=0; i<=80; i++) {
     const angle = Math.PI * (.75 + 1.5*i/80)
     const inner = i%10 === 0 ? 300 : 320
-    ctx.strokeStyle = i <= 2*value ? '#c4fa62' : '#41464e'
+    ctx.strokeStyle = i <= value*80/130 ? '#c4fa62' : '#41464e'
     ctx.lineWidth = 7
     ctx.beginPath()
     ctx.moveTo(360+inner*Math.cos(angle),360+inner*Math.sin(angle))
@@ -69,28 +211,33 @@ function stop() {
 }
 
 function start() {
-  let index = 0
-  let moving = false
-  let stops = 0
+  const samples = buildSamples()
+  const recognize = createRecognizer()
+  const speak = createMax()
+  let time = 0
+  let spokeAt = -Infinity
   button.textContent = 'Leállítás'
   button.classList.add('running')
   function tick() {
-    if (index === samples.length) {
+    if (time === samples.length) {
       stop()
+      message.textContent = 'Vége az útnak'
       return
     }
-    const value = samples[index++]
-    display(value)
-    if (value > 0 && !moving) message.textContent = 'Mozgásban'
-    if (value === 0 && moving) {
-      stops++
-      if (stops === 1) message.textContent = 'Álló helyzet'
-      if (stops === 2) message.textContent = 'Na, megint megálltunk.'
+    const sample = samples[time++]
+    display(sample.speed)
+    const situation = recognize(sample)
+    const line = situation && speak(situation, time)
+    if (line) {
+      spokeAt = time
+      message.textContent = line
+    } else if (time-spokeAt >= SILENCE) {
+      const status = sample.speed > 2 ? 'Mozgásban' : 'Álló helyzet'
+      if (message.textContent !== status) message.textContent = status
     }
-    moving = value > 0
   }
   tick()
-  timer = setInterval(tick, 750)
+  timer = setInterval(tick, TICK_MS)
 }
 
 button.onclick = () => {
