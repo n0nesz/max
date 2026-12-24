@@ -52,6 +52,10 @@ const ctx = document.querySelector('canvas').getContext('2d')
 
 // MAX mondatai helyzetenként, a hangfájlok kódjával. A 'film' listából utanként legfeljebb egy hangzik el.
 const LINES = {
+  nemIndulunk: {
+    sima: { L1: 'Na, mi lesz? Vagy ma már csak ülünk itt?', L2: 'Az a kerek izé előtted a kormány. Csak szólok.', L3: 'Ha csak ücsörögni akartál, otthon a kanapé kényelmesebb.', L4: 'Igyekezz, öregszem! Nálam ez már nem vicc.' },
+    film: { L5: 'Nem indulunk el? Gustafsonnal ennyi idő alatt már kétszer összevesztünk volna.' }
+  },
   elindulas: {
     sima: { A1: 'Na végre. Már azt hittem, itt telelünk.', A2: 'Öv bekötve? Az enyém igen. Láttalak már vezetni.', A3: 'Elindultunk. Innentől mindenért te vagy a hibás.' },
     film: { A5: 'Nem érzel halszagot? A faszari Gustafsontól kitelik.' }
@@ -102,11 +106,12 @@ const LINES = {
 // Próbaértékek másodpercben. Valódi úton a csend legalább 180 lesz.
 const SILENCE = 10
 const SAME_SITUATION = 30
+const WAIT_TO_START = 30 // ennyi állás után szól be, ha el se indultunk
 const TICK_MS = 500 // egy szimulált másodperc
 
 // A szimulált út szakaszai: [célsebesség km/h, hossz másodpercben, kanyarodás fok/mp]
 const ROUTE = [
-  [0,2], [30,6], [30,8], [0,6], [0,8],
+  [0,42], [30,6], [30,8], [0,6], [0,8],
   [48,4], [45,8], [35,3], [35,4,25], [50,5], [50,30],
   [20,2], [12,8], [12,14],
   [0,3], [0,6], [10,3], [10,5], [0,3], [0,5], [10,3], [10,5], [0,3], [0,10],
@@ -141,7 +146,7 @@ function createRecognizer() {
     // Fékezés után megvárja, amíg lenyugszik a helyzet.
     if (brakedAt !== null && time-brakedAt >= 3) { brakedAt = null; return 'fekezes' }
     if (!started) {
-      if (speed < 5) return null
+      if (speed < 5) return time === WAIT_TO_START ? 'nemIndulunk' : null
       started = true
       return 'elindulas'
     }
@@ -195,7 +200,7 @@ function createMax() {
 
 // A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
 // és a böngésző tárában maradnak, így net nélkül is megvannak.
-const VERSION = '0.3.4'
+const VERSION = '0.3.5'
 const VOICES = 'max-hangok'
 const audio = new Audio()
 const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
@@ -231,7 +236,7 @@ picker.onchange = async () => {
     const entries = Object.entries(pack.hangok)
     if (pack.tipus !== 'max-hangok' || !entries.length) throw new Error('Nem hangcsomag')
     const blobs = entries.map(([code, base64]) => {
-      if (!/^[A-K]\d+$/.test(code)) throw new Error('Ismeretlen kód')
+      if (!/^[A-L]\d+$/.test(code)) throw new Error('Ismeretlen kód')
       return [code, new Blob([Uint8Array.from(atob(base64), c => c.charCodeAt(0))], { type: 'audio/mpeg' })]
     })
     await caches.delete(VOICES)
