@@ -100,6 +100,13 @@ button.onclick = () => {
 }
 display(0)
 
+// Megnyitáskor és a háttérből visszatérve magától indul.
+function autoStart() {
+  if (document.visibilityState === 'visible' && timer === null) start()
+}
+document.addEventListener('visibilitychange', autoStart)
+autoStart()
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error)
 </script>
 </html>
