@@ -54,7 +54,7 @@ const ctx = document.querySelector('canvas').getContext('2d')
 const LINES = {
   elindulas: {
     sima: { A1: 'Na végre. Már azt hittem, itt telelünk.', A2: 'Öv bekötve? Az enyém igen. Láttalak már vezetni.', A3: 'Elindultunk. Innentől mindenért te vagy a hibás.' },
-    film: { A5: 'Nem érzel halszagot? Gustafsontól kitelik.' }
+    film: { A5: 'Nem érzel halszagot? A faszari Gustafsontól kitelik.' }
   },
   megallas: {
     sima: { B1: 'Hm.', B2: 'Szép hely. Direkt itt akartál megállni?', B3: 'Ráérek. Nyugdíjas vagyok.' },
@@ -195,7 +195,7 @@ function createMax() {
 
 // A hangok nincsenek fent a neten: egyetlen csomagfájlból tölti be őket a telefon,
 // és a böngésző tárában maradnak, így net nélkül is megvannak.
-const VERSION = '0.3.3'
+const VERSION = '0.3.4'
 const VOICES = 'max-hangok'
 const audio = new Audio()
 const SILENT = 'data:audio/wav;base64,UklGRkMDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YR8DAACA' + 'gICA'.repeat(266) // tized másodperc csend
